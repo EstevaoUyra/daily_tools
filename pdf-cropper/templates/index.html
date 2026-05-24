@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF Cropper</title>
+<style>
+  :root{ --bg:#1e1f24; --panel:#2a2c33; --panel2:#23252b; --fg:#e8e8ea; --muted:#9aa0aa;
+         --accent:#4f8cff; --line:#3a3d45; }
+  *{ box-sizing:border-box; }
+  html,body{ height:100%; }
+  body{ margin:0; display:flex; flex-direction:column;
+        font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+        background:var(--bg); color:var(--fg); }
+  header{ display:flex; align-items:center; gap:10px; padding:10px 14px; background:var(--panel);
+          border-bottom:1px solid var(--line); }
+  h1{ font-size:15px; margin:0 6px 0 0; font-weight:600; white-space:nowrap; }
+  .fname{ color:var(--muted); margin-left:auto; max-width:40vw; overflow:hidden;
+          text-overflow:ellipsis; white-space:nowrap; }
+  button{ background:#3a3d45; color:var(--fg); border:1px solid var(--line); border-radius:7px;
+          padding:7px 12px; cursor:pointer; font-size:13px; }
+  button:hover:not(:disabled){ background:#454953; }
+  button:disabled{ opacity:.45; cursor:default; }
+  button.primary{ background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button.primary:hover:not(:disabled){ background:#3b78ec; }
+  button.toggle.active{ background:var(--accent); border-color:var(--accent); color:#fff; }
+  #main{ flex:1; display:flex; min-height:0; }
+  #sidebar{ width:268px; flex:none; background:var(--panel2); border-right:1px solid var(--line);
+            padding:14px; overflow:auto; display:none; }
+  .sect{ margin-bottom:18px; }
+  .sect h2{ font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted);
+            margin:0 0 8px; font-weight:600; }
+  .row{ display:flex; align-items:center; gap:6px; }
+  .row + .row{ margin-top:7px; }
+  .grid{ display:grid; grid-template-columns:auto 1fr; gap:7px 8px; align-items:center; }
+  label.lbl{ color:var(--muted); font-size:13px; }
+  input[type=number]{ width:100%; background:#1b1c20; color:var(--fg); border:1px solid var(--line);
+                      border-radius:6px; padding:6px 7px; }
+  input.pagein{ width:54px; text-align:center; }
+  select{ background:#1b1c20; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 6px; }
+  .seg{ display:flex; border:1px solid var(--line); border-radius:7px; overflow:hidden; }
+  .seg label{ flex:1; text-align:center; padding:6px 4px; cursor:pointer; font-size:12.5px; color:var(--muted); }
+  .seg label.on{ background:var(--accent); color:#fff; }
+  .seg input{ display:none; }
+  .info{ font-size:12px; color:var(--muted); line-height:1.5; }
+  .hint{ font-size:11.5px; color:var(--muted); margin-top:6px; }
+  .stack > *{ width:100%; }
+  .stack button{ margin-top:8px; }
+  #viewer{ flex:1; display:flex; justify-content:center; align-items:flex-start;
+           padding:24px; overflow:auto; }
+  #empty{ text-align:center; color:var(--muted); margin-top:16vh; max-width:460px; }
+  #empty .big{ font-size:48px; margin-bottom:10px; }
+  #stage{ position:relative; line-height:0; box-shadow:0 6px 30px rgba(0,0,0,.5);
+          cursor:crosshair; user-select:none; touch-action:none; background:#fff; overflow:hidden; }
+  #stage.preview{ cursor:default; }
+  #pageImg{ display:block; max-width:100%; height:auto; }
+  /* The big spread shadow dims everything outside the kept rectangle. */
+  #selbox{ position:absolute; border:1.5px solid var(--accent); display:none; pointer-events:none;
+           box-shadow:0 0 0 9999px rgba(0,0,0,.45); }
+  #status{ padding:6px 14px; background:var(--panel); border-top:1px solid var(--line);
+           font-size:12px; color:var(--muted); min-height:28px; }
+  kbd{ background:#1b1c20; border:1px solid var(--line); border-radius:4px; padding:1px 5px; font-size:11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>✂️ PDF Cropper</h1>
+  <button id="openBtn">Open PDF…</button>
+  <input id="fileInput" type="file" accept="application/pdf,.pdf" hidden>
+  <span class="fname" id="fname"></span>
+</header>
+
+<div id="main">
+  <aside id="sidebar">
+    <div class="sect">
+      <h2>Page</h2>
+      <div class="row">
+        <button id="prevBtn" title="Previous page (←)">◀</button>
+        <input id="pageInput" class="pagein" type="number" min="1" value="1">
+        <span class="info">/ <span id="pageCount">1</span></span>
+        <button id="nextBtn" title="Next page (→)">▶</button>
+      </div>
+    </div>
+
+    <div class="sect">
+      <h2>Trim margins</h2>
+      <div class="row" style="margin-bottom:8px">
+        <label class="lbl" for="unitSel">Units</label>
+        <select id="unitSel">
+          <option value="in">inches</option>
+          <option value="mm">mm</option>
+          <option value="cm">cm</option>
+          <option value="pt">points</option>
+        </select>
+      </div>
+      <div class="grid">
+        <label class="lbl" for="mL">Left</label><input id="mL" type="number" step="any" min="0" placeholder="0">
+        <label class="lbl" for="mR">Right</label><input id="mR" type="number" step="any" min="0" placeholder="0">
+        <label class="lbl" for="mT">Top</label><input id="mT" type="number" step="any" min="0" placeholder="0">
+        <label class="lbl" for="mB">Bottom</label><input id="mB" type="number" step="any" min="0" placeholder="0">
+      </div>
+      <div class="hint">Amount trimmed off each side, or just drag a box on the page.</div>
+    </div>
+
+    <div class="sect">
+      <h2>Selection</h2>
+      <div class="info" id="selInfo">None — drag a rectangle or enter margins.</div>
+      <button id="resetBtn" style="margin-top:8px">Reset selection</button>
+    </div>
+
+    <div class="sect">
+      <h2>Apply to</h2>
+      <div class="seg" id="scopeSeg">
+        <label id="scopeAllLbl" class="on"><input type="radio" name="scope" value="all" checked>All pages</label>
+        <label id="scopePageLbl"><input type="radio" name="scope" value="page">This page only</label>
+      </div>
+      <div class="hint" id="scopeHint">Crops every page (same crop, scaled per page).</div>
+    </div>
+
+    <div class="sect stack">
+      <button id="previewBtn" class="toggle" disabled>👁 Preview result</button>
+      <button id="cropBtn" class="primary" disabled>Crop &amp; Save all pages</button>
+    </div>
+  </aside>
+
+  <div id="viewer">
+    <div id="empty">
+      <div class="big">📄</div>
+      <div>Click <b>Open PDF…</b>, then drag a rectangle over the page — or type exact
+        margins — to set the crop.</div>
+      <div class="hint" style="margin-top:8px">
+        The crop applies to every page. Use <kbd>←</kbd>/<kbd>→</kbd> to change pages,
+        and <b>Preview result</b> to see the cropped page before saving.
+      </div>
+    </div>
+    <div id="stage" style="display:none">
+      <img id="pageImg" alt="PDF page">
+      <div id="selbox"></div>
+    </div>
+  </div>
+</div>
+
+<div id="status">Open a PDF to begin.</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const UNIT_PT = { pt:1, in:72, mm:72/25.4, cm:720/25.4 };
+
+const state = { id:null, name:null, pages:0, page:1, page0:null, dims:[],
+                sel:null, unit:'in', scope:'all', preview:false };
+// state.sel = {x0,y0,x1,y1} fractions (0..1) of the page, top-left origin.
+
+const fileInput=$('fileInput'), stage=$('stage'), img=$('pageImg'),
+      selbox=$('selbox'), statusEl=$('status'), empty=$('empty'), sidebar=$('sidebar');
+
+const clamp01 = v => Math.min(1, Math.max(0, v));
+const fmt = v => { const n = Math.round(v*1000)/1000; return Number.isFinite(n) ? String(n) : '0'; };
+function curDims(){ return state.dims[state.page-1] || state.page0 || {w:612,h:792}; }
+
+/* ---------------- load ---------------- */
+$('openBtn').onclick = () => fileInput.click();
+
+fileInput.onchange = async () => {
+  const file = fileInput.files[0];
+  if(!file) return;
+  setStatus('Loading “'+file.name+'”…');
+  const fd = new FormData(); fd.append('pdf', file);
+  let res;
+  try { res = await fetch('/upload', {method:'POST', body:fd}); }
+  catch(e){ return setStatus('Upload failed: '+e); }
+  if(!res.ok){ return setStatus('Error: '+(await res.text())); }
+  const d = await res.json();
+  Object.assign(state, {id:d.id, name:d.name, pages:d.num_pages, page0:d.page0,
+                        dims:d.pages||[], page:1, sel:null, preview:false});
+  $('fname').textContent = d.name;
+  $('pageCount').textContent = d.num_pages;
+  $('pageInput').max = d.num_pages;
+  sidebar.style.display = 'block';
+  empty.style.display = 'none';
+  stage.style.display = 'block';
+  clearMargins();
+  setPreview(false);
+  updateScopeUI();
+  loadPage(1);
+  fileInput.value = '';   // allow re-picking the same file
+};
+
+/* ---------------- paging ---------------- */
+function loadPage(n){
+  n = Math.max(1, Math.min(state.pages, n));
+  state.page = n;
+  $('pageInput').value = n;
+  $('prevBtn').disabled = n<=1;
+  $('nextBtn').disabled = n>=state.pages;
+  if(state.sel) syncMarginsFromSel();   // margins are relative to this page's size
+  renderStage();
+  updateStatus();
+}
+$('prevBtn').onclick = () => loadPage(state.page-1);
+$('nextBtn').onclick = () => loadPage(state.page+1);
+$('pageInput').onchange = () => loadPage(parseInt($('pageInput').value)||1);
+document.addEventListener('keydown', e => {
+  if(!state.id || /^(INPUT|SELECT)$/.test(e.target.tagName)) return;
+  if(e.key==='ArrowLeft')  loadPage(state.page-1);
+  if(e.key==='ArrowRight') loadPage(state.page+1);
+});
+
+/* ---------------- stage rendering ---------------- */
+function renderStage(){
+  const inPrev = state.preview && state.sel;
+  stage.classList.toggle('preview', inPrev);
+  if(inPrev){
+    const s = state.sel;
+    img.onload = () => { selbox.style.display='none'; };
+    img.src = `/preview/${state.id}/${state.page}`
+            + `?fx0=${s.x0}&fy0=${s.y0}&fx1=${s.x1}&fy1=${s.y1}&t=${Date.now()}`;
+  } else {
+    img.onload = drawSel;
+    img.src = `/page/${state.id}/${state.page}?t=${Date.now()}`;
+  }
+}
+
+/* ---------------- rectangle selection ---------------- */
+let dragging=false, startPx=null;
+stage.addEventListener('pointerdown', e => {
+  if(!state.id || state.preview) return;
+  stage.setPointerCapture(e.pointerId);
+  dragging = true;
+  startPx = ptInImg(e);
+  drawBoxPx(startPx.x, startPx.y, startPx.x, startPx.y);
+});
+stage.addEventListener('pointermove', e => {
+  if(!dragging) return;
+  const p = ptInImg(e);
+  drawBoxPx(startPx.x, startPx.y, p.x, p.y);
+});
+stage.addEventListener('pointerup', e => {
+  if(!dragging) return;
+  dragging = false;
+  const p = ptInImg(e), w = img.clientWidth, h = img.clientHeight;
+  const x0=Math.min(startPx.x,p.x), y0=Math.min(startPx.y,p.y);
+  const x1=Math.max(startPx.x,p.x), y1=Math.max(startPx.y,p.y);
+  if((x1-x0) < 6 || (y1-y0) < 6){              // a click, not a drag → clear
+    state.sel = null;
+  } else {
+    state.sel = {x0:x0/w, y0:y0/h, x1:x1/w, y1:y1/h};
+  }
+  syncMarginsFromSel();
+  drawSel(); afterSelChange();
+});
+
+function ptInImg(e){
+  const r = img.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(img.clientWidth,  e.clientX - r.left)),
+    y: Math.max(0, Math.min(img.clientHeight, e.clientY - r.top)),
+  };
+}
+function drawBoxPx(x0,y0,x1,y1){
+  selbox.style.display = 'block';
+  selbox.style.left   = Math.min(x0,x1)+'px';
+  selbox.style.top    = Math.min(y0,y1)+'px';
+  selbox.style.width  = Math.abs(x1-x0)+'px';
+  selbox.style.height = Math.abs(y1-y0)+'px';
+}
+function drawSel(){
+  if(!state.sel || state.preview){ selbox.style.display='none'; return; }
+  const w = img.clientWidth, h = img.clientHeight, s = state.sel;
+  drawBoxPx(s.x0*w, s.y0*h, s.x1*w, s.y1*h);
+}
+window.addEventListener('resize', drawSel);
+
+/* ---------------- margins <-> selection ---------------- */
+['mL','mT','mR','mB'].forEach(id => $(id).addEventListener('input', applyMarginsFromInputs));
+$('unitSel').onchange = () => { state.unit = $('unitSel').value; syncMarginsFromSel(); };
+
+function clearMargins(){ ['mL','mT','mR','mB'].forEach(id => $(id).value=''); }
+function syncMarginsFromSel(){
+  if(!state.sel){ clearMargins(); return; }
+  const d = curDims(), u = UNIT_PT[state.unit], s = state.sel;
+  $('mL').value = fmt(s.x0       * d.w / u);
+  $('mR').value = fmt((1-s.x1)   * d.w / u);
+  $('mT').value = fmt(s.y0       * d.h / u);
+  $('mB').value = fmt((1-s.y1)   * d.h / u);
+}
+function applyMarginsFromInputs(){
+  const d = curDims(), u = UNIT_PT[state.unit];
+  const L = Math.max(0, parseFloat($('mL').value)||0);
+  const R = Math.max(0, parseFloat($('mR').value)||0);
+  const T = Math.max(0, parseFloat($('mT').value)||0);
+  const B = Math.max(0, parseFloat($('mB').value)||0);
+  let x0=clamp01(L*u/d.w), x1=clamp01(1 - R*u/d.w);
+  let y0=clamp01(T*u/d.h), y1=clamp01(1 - B*u/d.h);
+  if(x1<x0) [x0,x1]=[x1,x0];
+  if(y1<y0) [y0,y1]=[y1,y0];
+  state.sel = {x0,y0,x1,y1};
+  drawSel(); afterSelChange();
+}
+
+/* ---------------- options & actions ---------------- */
+$('resetBtn').onclick = () => {
+  state.sel = null; clearMargins();
+  setPreview(false);
+  drawSel(); afterSelChange();
+};
+
+document.querySelectorAll('input[name=scope]').forEach(r =>
+  r.addEventListener('change', () => { state.scope = r.value; updateScopeUI(); }));
+function updateScopeUI(){
+  const all = state.scope==='all';
+  $('scopeAllLbl').classList.toggle('on', all);
+  $('scopePageLbl').classList.toggle('on', !all);
+  $('scopeHint').textContent = all
+    ? 'Crops every page (same crop, scaled per page).'
+    : 'Exports just the current page as a single cropped PDF.';
+  $('cropBtn').textContent = all ? 'Crop & Save all pages' : 'Crop & Save this page';
+}
+
+$('previewBtn').onclick = () => setPreview(!state.preview);
+function setPreview(on){
+  state.preview = on && !!state.sel;
+  const b = $('previewBtn');
+  b.classList.toggle('active', state.preview);
+  b.textContent = state.preview ? '✎ Back to editing' : '👁 Preview result';
+  renderStage();
+}
+
+function selValid(){
+  return state.sel && (state.sel.x1-state.sel.x0) > 0.005
+                   && (state.sel.y1-state.sel.y0) > 0.005;
+}
+function afterSelChange(){
+  const ok = selValid();
+  $('cropBtn').disabled = !ok;
+  $('previewBtn').disabled = !ok;
+  if(!ok && state.preview) setPreview(false);
+  else if(state.preview) renderStage();   // refresh live preview
+  updateStatus();
+}
+
+$('cropBtn').onclick = async () => {
+  if(!selValid()) return;
+  const all = state.scope==='all';
+  setStatus(all ? 'Cropping all '+state.pages+' page(s)…' : 'Cropping page '+state.page+'…');
+  $('cropBtn').disabled = true;
+  const body = {id:state.id, fx0:state.sel.x0, fy0:state.sel.y0, fx1:state.sel.x1, fy1:state.sel.y1};
+  if(!all) body.page = state.page;
+  let res;
+  try{
+    res = await fetch('/crop', {method:'POST', headers:{'Content-Type':'application/json'},
+                                body: JSON.stringify(body)});
+  }catch(e){ afterSelChange(); return setStatus('Crop failed: '+e); }
+  if(!res.ok){ afterSelChange(); return setStatus('Error: '+(await res.text())); }
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  const stem = (state.name||'document').replace(/\.pdf$/i,'');
+  a.download = stem + (all ? '_cropped.pdf' : '_p'+state.page+'_cropped.pdf');
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(a.href);
+  afterSelChange();
+  setStatus('✓ Saved “'+a.download+'” to your Downloads folder.');
+};
+
+/* ---------------- status ---------------- */
+function updateStatus(){
+  if(!state.id){ setStatus('Open a PDF to begin.'); return; }
+  let s = '“'+state.name+'” — page '+state.page+'/'+state.pages;
+  if(selValid()){
+    const d = curDims(), sel = state.sel;
+    const pw=(sel.x1-sel.x0)*100, ph=(sel.y1-sel.y0)*100;
+    const ptw=(sel.x1-sel.x0)*d.w, pth=(sel.y1-sel.y0)*d.h;
+    s += ` · keeping ${pw.toFixed(1)}% × ${ph.toFixed(1)}% (≈ ${ptw.toFixed(0)}×${pth.toFixed(0)} pt)`;
+    $('selInfo').textContent = `Keeping ${ptw.toFixed(0)} × ${pth.toFixed(0)} pt `
+                             + `(${pw.toFixed(1)}% × ${ph.toFixed(1)}% of this page).`;
+  } else {
+    s += ' · drag a rectangle or enter margins';
+    $('selInfo').textContent = 'None — drag a rectangle or enter margins.';
+  }
+  setStatus(s);
+}
+function setStatus(t){ statusEl.textContent = t; }
+</script>
+</body>
+</html>
